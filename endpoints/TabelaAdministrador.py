@@ -1,19 +1,19 @@
 from flask import Blueprint, jsonify, request, abort
 
-from funcaoConectar import conectar
+from conectar.funcaoConectar import conectar
 
-TabelaAdminstrador = Blueprint('tabelaadministrador', __name__)
+TabelaAdministrador = Blueprint('tabelaadministrador', __name__)
 
 #ROTAS PARA A TABELA TabelaAreaAdminstrador
 ##ROTA GET,
 #alguns erros de escrita!
 ##############################################
-@TabelaAdminstrador("/tabelaadministrador", methods=["GET"])
+@TabelaAdministrador.route("/tabelaadministrador", methods=["GET"])
 def listar_Cadastros():
     conn = conectar()
     #conn.execute("PRAGMA foreign_keys = ON") #ativa as chaves estrangeiras das tabelas (pois, não é ativado por padrão)
     cursor = conn.cursor()
-    cursor.execute("SELECT idAdministrador, nomeAdministrador, senhaAdministrador, contatoAdministrador, FROM TabelaAdministrador") #administrador
+    cursor.execute("SELECT idAdministrador, nomeAdministrador, senhaAdministrador, contatoAdministrador, registroAdministrador FROM TabelaAdministrador") #administrador
     dados = [
         {"idAdministrador": row[0], "nomeAdministrador": row[1], "senhaAdministrador": row[2], "contatoAdministrador": row[3], "registroAdministrador": row[4]} #administrador
         for row in cursor.fetchall()
@@ -24,7 +24,7 @@ def listar_Cadastros():
 ##ROTA INSERT
 #############################################
 
-@TabelaAdminstrador.route("/tabelaadministrador", methods=["POST"])
+@TabelaAdministrador.route("/tabelaadministrador", methods=["POST"])
 def criar_usuario():
     dados = request.get_json(silent=True)
     if not dados:
@@ -39,8 +39,8 @@ def criar_usuario():
     cursor = conn.cursor()
     cursor.execute(
     "INSERT INTO tabelaadministrador(nomeAdministrador, senhaAdministrador, contatoAdministrador, registroAdministrador)"
-    "VALUES (?, ?, ?, ?)",
-    (dados["NomeAdminstrador"], dados["SenhaAdminstrador"], dados["ContatoAdminstrador"], dados["RegistroAdminstrador"])
+    "VALUES (%s, %s, %s, %s)",
+    (dados["NomeAdministrador"], dados["SenhaAdministrador"], dados["ContatoAdministrador"], dados["RegistroAdministrador"])
     )
     conn.commit()
     novo_id = cursor.lastrowid
@@ -54,7 +54,7 @@ def criar_usuario():
 
 ##ROTA UPDATE
 #############################################
-@TabelaAdminstrador.route("/tabelaaadministrador/<int:idAdministrador>", methods=["PUT", "PATCH"])
+@TabelaAdministrador.route("/tabelaadministrador/<int:idAdministrador>", methods=["PUT", "PATCH"])
 def atualizar_usuario(idAdministrador):
     dados = request.get_json(silent=True)
     if not dados:
@@ -71,7 +71,7 @@ def atualizar_usuario(idAdministrador):
     set_clauses = []
     valores = []
     for campo in campos_validos & dados.keys():
-        set_clauses.append(f"{campo} = ?")
+        set_clauses.append(f"{campo} = %s")
         valores.append(dados[campo])
 
     if not set_clauses:
@@ -82,7 +82,7 @@ def atualizar_usuario(idAdministrador):
     conn = conectar()
     cursor = conn.cursor()
     cursor.execute(
-        f"UPDATE tabelaadministradorSET {', '.join(set_clauses)} WHERE idAdminstrador = ?",
+        f"UPDATE tabelaadministrador SET {', '.join(set_clauses)} WHERE idAdministrador = %s",
         tuple(valores)
     )
     conn.commit()
@@ -98,13 +98,13 @@ def atualizar_usuario(idAdministrador):
 
 ##ROTA DELETE
 #############################################
-@TabelaAdminstrador.route("/tabelaadministrador/<int:idAdministrador>", methods=["DELETE"])
+@TabelaAdministrador.route("/tabelaadministrador/<int:idAdministrador>", methods=["DELETE"])
 def deletar_usuario(idAdministrador):
     conn = conectar()
     cursor = conn.cursor()
 
     # tenta apagar o registro informado
-    cursor.execute("DELETE FROM tabelaadministrador WHERE idAdministrador = ?", (idAdministrador))
+    cursor.execute("DELETE FROM tabelaadministrador WHERE idAdministrador = %s", (idAdministrador))
     conn.commit()
 
     # cursor.rowcount informa quantas linhas foram afetadas

@@ -1,118 +1,115 @@
 from flask import Blueprint, jsonify, request, abort
+from werkzeug.security import generate_password_hash, check_password_hash   # NOVO (topo)
+import mysql.connector                                                       # NOVO (topo)
 
-from funcaoConectar import conectar
+from conectar.funcaoConectar import conectar
 
-TabelaCliente = Blueprint('tabelacliente', __name__)
+TabelaCliente = Blueprint("tabelacliente", __name__)
 
-#ROTAS PARA A TABELA TabelaCliente
-##ROTA GET,
-#alguns erros de escrita!
-##############################################
-@TabelaCliente("/tabelacliente", methods=["GET"])
+CAMPOS = {"NomeCliente", "SenhaCliente", "CPF_Cliente",
+          "EnderecoClientes", "ContatoCliente", "DadosJuridicosClientes"}
+
+
+# ---------- GET: lista SEM senha e SEM CPF ----------
+@TabelaCliente.route("/tabelacliente", methods=["GET"])
 def listar_Cadastros():
     conn = conectar()
-    #conn.execute("PRAGMA foreign_keys = ON") #ativa as chaves estrangeiras das tabelas (pois, não é ativado por padrão)
     cursor = conn.cursor()
-    cursor.execute("SELECT idCliente, NomeCliente, SenhaCliente, CPF_Cliente, EnderecoClientes, ContatoCliente, DadosJuridicosClientes FROM TabelaCliente") #cliente
-    dados = [
-        {"idCliente": row[0], "NomeCliente": row[1], "SenhaCliente": row[2], "CPF_Cliente": row[3], "EnderecoClientes": row[4], "ContatoCliente": row[5], "DadosJuridicosClientes": row[6]} #administrador
-        for row in cursor.fetchall()
-    ]
+    cursor.execute("SELECT idCliente, NomeCliente, ContatoCliente FROM TabelaCliente")
+    dados = [{"idCliente": r[0], "NomeCliente": r[1], "ContatoCliente": r[2]}
+             for r in cursor.fetchall()]
     conn.close()
     return jsonify(dados)
 
-##ROTA INSERT
-#############################################
 
+# ---------- POST: cria cliente com senha em hash ----------
 @TabelaCliente.route("/tabelacliente", methods=["POST"])
 def criar_usuario():
     dados = request.get_json(silent=True)
     if not dados:
         abort(400, description="JSON inválido ou ausente")
+    if not CAMPOS.issubset(dados.keys()):
+        abort(400, description=f"Campos obrigatórios: {', '.join(sorted(CAMPOS))}")
 
-    # Validação de campos obrigatórios
-    campos_obrigatorios = {"NomeCliente", "SenhaCliente", "CPF_Cliente", "EnderecoClientes", "ContatoCliente", "DadosJuridicosClientes"}#adicionar registro ao banco ou corrigir.
-    if not campos_obrigatorios.issubset(dados.keys()):
-        abort(400, description=f"Campos obrigatórios: {', '.join(campos_obrigatorios)}")
+    senha_hash = generate_password_hash(dados["SenhaCliente"])      # <- trecho do passo 4
 
     conn = conectar()
     cursor = conn.cursor()
-    cursor.execute(
-    "INSERT INTO tabelacliente(NomeCliente, SenhaCliente, CPF_Cliente, EnderecoClientes, ContatoCliente, DadosJuridicosClientes)"
-    "VALUES (?, ?, ?, ?)",
-    (dados["NomeCliente"], dados["SenhaCliente"], dados["CPF_Cliente"], dados["EnderecoClientes"], dados["ContatoCliente"], dados["DadosJuridicosClientes"])
-    )
-    conn.commit()
+    try:
+        cursor.execute(
+            "INSERT INTO TabelaCliente (NomeCliente, SenhaCliente, CPF_Cliente, "
+            "EnderecoClientes, ContatoCliente, DadosJuridicosClientes) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (dados["NomeCliente"], senha_hash, dados["CPF_Cliente"],
+             dados["EnderecoClientes"], dados["ContatoCliente"], dados["DadosJuridicosClientes"])
+        )
+        conn.commit()
+    except mysql.connector.IntegrityError:                           # <- trecho do passo 4
+        conn.close()
+        abort(409, description="CPF já cadastrado")
     novo_id = cursor.lastrowid
     conn.close()
 
-    # 201 Created + Location do recurso recém‑criado
-    resposta = jsonify({"idCliente": novo_id, **dados})
+    resposta = jsonify({"idCliente": novo_id})                       # sem devolver a senha
     resposta.status_code = 201
     resposta.headers["Location"] = f"/tabelacliente/{novo_id}"
     return resposta
 
-##ROTA UPDATE
-#############################################
+
+# ---------- PUT/PATCH ----------
 @TabelaCliente.route("/tabelacliente/<int:idCliente>", methods=["PUT", "PATCH"])
 def atualizar_usuario(idCliente):
     dados = request.get_json(silent=True)
     if not dados:
         abort(400, description="JSON inválido ou ausente")
+    if request.method == "PUT" and not CAMPOS.issubset(dados.keys()):
+        abort(400, description=f"PUT requer todos os campos: {', '.join(sorted(CAMPOS))}")
 
-    # Para PUT, garanta que todos os campos estejam presentes
-    if request.method == "PUT":
-        campos_esperados = {"NomeCliente", "SenhaCliente", "CPF_Cliente", "EnderecoClientes", "ContatoCliente", "DadosJuridicosClientes"}
-        if not campos_esperados.issubset(dados.keys()):
-            abort(400, description=f"PUT requer todos os campos: {', '.join(campos_esperados)}")
-
-    # Monta dinamicamente o SQL somente com os campos enviados
-    campos_validos = {"NomeCliente", "SenhaCliente", "CPF_Cliente", "EnderecoClientes", "ContatoCliente", "DadosJuridicosCliente"}
-    set_clauses = []
-    valores = []
-    for campo in campos_validos & dados.keys():
-        set_clauses.append(f"{campo} = ?")
-        valores.append(dados[campo])
-
+    set_clauses, valores = [], []
+    for campo in CAMPOS & dados.keys():
+        set_clauses.append(f"{campo} = %s")
+        valores.append(generate_password_hash(dados[campo]) if campo == "SenhaCliente" else dados[campo])
     if not set_clauses:
         abort(400, description="Nenhum campo válido para atualizar")
-
-    valores.append(idCliente)  # último parâmetro é o WHERE
+    valores.append(idCliente)
 
     conn = conectar()
     cursor = conn.cursor()
-    cursor.execute(
-        f"UPDATE tabelaclienteSET {', '.join(set_clauses)} WHERE idCliente = ?",
-        tuple(valores)
-    )
+    cursor.execute(f"UPDATE TabelaCliente SET {', '.join(set_clauses)} WHERE idCliente = %s", tuple(valores))
     conn.commit()
-
-    if cursor.rowcount == 0:
-        conn.close()
-        abort(404, description="Usuário não encontrado")
-
+    afetadas = cursor.rowcount
     conn.close()
-    # 204 = No Content, mas você pode devolver 200 com o JSON atualizado se preferir
+    if afetadas == 0:
+        abort(404, description="Usuário não encontrado")
     return ("", 204)
 
 
-##ROTA DELETE
-#############################################
+# ---------- DELETE ----------
 @TabelaCliente.route("/tabelacliente/<int:idCliente>", methods=["DELETE"])
 def deletar_usuario(idCliente):
     conn = conectar()
     cursor = conn.cursor()
-
-    # tenta apagar o registro informado
-    cursor.execute("DELETE FROM tabelacliente WHERE idCliente = ?", (idCliente))
+    cursor.execute("DELETE FROM TabelaCliente WHERE idCliente = %s", (idCliente,))
     conn.commit()
-
-    # cursor.rowcount informa quantas linhas foram afetadas
-    if cursor.rowcount == 0:
-        conn.close()
-        # nenhum registro com esse ID → devolve 404
-        abort(404, description="Usuário não encontrado")
-
+    afetadas = cursor.rowcount
     conn.close()
-    # 204 = No Content (padrão para deleções bem‑sucedidas)
+    if afetadas == 0:
+        abort(404, description="Usuário não encontrado")
     return ("", 204)
+
+
+# ---------- LOGIN (novo, no FINAL do arquivo) ----------
+@TabelaCliente.route("/login", methods=["POST"])
+def login():
+    d = request.get_json(silent=True) or {}
+    if not {"cpf", "senha"} <= d.keys():
+        abort(400, description="Informe CPF e senha")
+    conn = conectar()
+    cur = conn.cursor()
+    cur.execute("SELECT idCliente, NomeCliente, ContatoCliente, SenhaCliente "
+                "FROM TabelaCliente WHERE CPF_Cliente = %s", (d["cpf"],))
+    row = cur.fetchone()
+    conn.close()
+    if not row or not check_password_hash(row[3], d["senha"]):
+        abort(401, description="CPF ou senha inválidos")
+    return jsonify({"idCliente": row[0], "NomeCliente": row[1], "ContatoCliente": row[2]})

@@ -1,6 +1,6 @@
 from flask import Blueprint, jsonify, request, abort
 
-from funcaoConectar import conectar
+from conectar.funcaoConectar import conectar
 
 TabelaAdvogadosAssociados = Blueprint('tabelaadvogadosassociados', __name__)
 
@@ -38,7 +38,7 @@ def criar_usuario():
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO tabelaadvogadosassociados (NomeAdvogadosAssociados, CPF_AdvogadosAssociados, ContatoAdvogadosAssociados, DadosJuridicosAdvogadosAssociados, RegistroAdvogadosAssociados)"
-        "VALUES (?, ?, ?, ?, ?)",
+        "VALUES (%s, %s, %s, %s, %s)",
         (dados["NomeAdvogadosAssociados"], dados["CPF_AdvogadosAssociados"], dados["ContatoAdvogadosAssociados"], dados["DadosJuridicosAdvogadosAssociados"], dados ["RegistroAdvogadosAssociados"])
     )
     conn.commit()
@@ -70,7 +70,7 @@ def atualizar_usuario(idAdvogadosAssociados):
     set_clauses = []
     valores = []
     for campo in campos_validos & dados.keys():
-        set_clauses.append(f"{campo} = ?")
+        set_clauses.append(f"{campo} = %s")
         valores.append(dados[campo])
 
     if not set_clauses:
@@ -81,7 +81,7 @@ def atualizar_usuario(idAdvogadosAssociados):
     conn = conectar()
     cursor = conn.cursor()
     cursor.execute(
-        f"UPDATE tabelaadvogadosassociadosSET {', '.join(set_clauses)} WHERE idAdvogadosAssociados = ?",
+        f"UPDATE tabelaadvogadosassociados SET {', '.join(set_clauses)} WHERE idAdvogadosAssociados = %s",
         tuple(valores)
     )
     conn.commit()
@@ -103,7 +103,7 @@ def deletar_usuario(idAdvogadosAssociados):
     cursor = conn.cursor()
 
     # tenta apagar o registro informado
-    cursor.execute("DELETE FROM tabelaadvogadosassociados WHERE idAdvogadosAssociados = ?", (idAdvogadosAssociados))
+    cursor.execute("DELETE FROM tabelaadvogadosassociados WHERE idAdvogadosAssociados = %s", (idAdvogadosAssociados))
     conn.commit()
 
     # cursor.rowcount informa quantas linhas foram afetadas
