@@ -1,4 +1,9 @@
-from flask import Flask, jsonify
+from flask import Flask
+from flask_cors import CORS
+
+app = Flask(__name__)
+
+CORS(app)
 
 from conectar.funcaoConectar import conectar
 
