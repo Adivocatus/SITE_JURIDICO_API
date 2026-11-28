@@ -5,5 +5,5 @@ def conectar():
         host="127.0.0.1",          # ou IP do servidor MySQL
         user="root",        # usuário do MySQL
         password="",      # senha do MySQL
-        database="site_juridico_banco"  # nome do banco de dados
+        database="app_site_juridico_banco"  # nome do banco de dados
     )
