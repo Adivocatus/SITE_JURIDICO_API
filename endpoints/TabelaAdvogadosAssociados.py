@@ -1,117 +1,107 @@
+import os, secrets
 from flask import Blueprint, jsonify, request, abort
-
+from werkzeug.security import check_password_hash, generate_password_hash
+from itsdangerous import URLSafeTimedSerializer, BadData
 from conectar.funcaoConectar import conectar
 
-TabelaAdvogadosAssociados = Blueprint('tabelaadvogadosassociados', __name__)
+TabelaAdvogadosAssociados = Blueprint("tabelaadvogadosassociados", __name__)
+assinador = URLSafeTimedSerializer(os.environ.get("SECRET_KEY") or secrets.token_hex(32), salt="advogado")
 
-#ROTAS PARA A TABELA TabelaAdvogadosAssociados
-##ROTA GET
-##############################################
-@TabelaAdvogadosAssociados.route("/tabelaadvogadosassociados", methods=["GET"])
-def listar_Cadastros():
+
+def consultar(sql, params=()):
     conn = conectar()
-    #conn.execute("PRAGMA foreign_keys = ON") #ativa as chaves estrangeiras das tabelas (pois, não é ativado por padrão)
-    cursor = conn.cursor()
-    cursor.execute("SELECT idAdvogadosAssociados, NomeAdvogadosAssociados, CPF_AdvogadosAssociados, ContatoAdvogadosAssociados, DadosJuridicosAdvogadosAssociados, RegistroAdvogadosAssociados FROM TabelaAdvogadosAssociados")
-    dados = [
-        {"idAdvogadosAssociados": row[0], "NomeAdvogadosAssociados": row[1], "CPF_AdvogadosAssociados": row[2], "ContatoAdvogadosAssociados": row[3], "DadosJuridicosAdvogadosAssociados": row[4], "RegistroAdvogadosAssociados": row [5]}
-        for row in cursor.fetchall()
-    ]
+    cur = conn.cursor(dictionary=True)
+    cur.execute(sql, params)
+    linhas = cur.fetchall()
     conn.close()
-    return jsonify(dados)
+    return linhas
 
-##ROTA INSERT
-#############################################
 
-@TabelaAdvogadosAssociados.route("/tabelaadvogadosassociados", methods=["POST"])
-def criar_usuario():
-    dados = request.get_json(silent=True)
-    if not dados:
-        abort(400, description="JSON inválido ou ausente")
+def exigir_advogado():
+    token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    try:
+        assinador.loads(token, max_age=3600)
+    except BadData:
+        abort(401, description="Sessão expirada. Entre novamente.")
 
-    # Validação de campos obrigatórios
-    campos_obrigatorios = {"NomeAdvogadosAssociados", "CPF_AdvogadosAssociados", "ContatoAdvogadosAssociados", "DadosJuridicosAdvogadosAssociados", "RegistroAdvogadosAssociados"}
-    if not campos_obrigatorios.issubset(dados.keys()):
-        abort(400, description=f"Campos obrigatórios: {', '.join(campos_obrigatorios)}")
 
+# Lista pública: sem senha e sem CPF
+@TabelaAdvogadosAssociados.route("/tabelaadvogadosassociados")
+def listar():
+    return jsonify(consultar("SELECT idAdvogadosAssociados, NomeAdvogadosAssociados, "
+                             "RegistroAdvogadosAssociados FROM TabelaAdvogadosAssociados"))
+
+
+@TabelaAdvogadosAssociados.route("/login-advogado", methods=["POST"])
+def login_advogado():
+    d = request.get_json(silent=True) or {}
+    linhas = consultar("SELECT * FROM TabelaAdvogadosAssociados "
+                       "WHERE REPLACE(REPLACE(CPF_AdvogadosAssociados, '.', ''), '-', '') = %s",
+                       (d.get("cpf", ""),))
+    a = linhas[0] if linhas else None
+    if not a or not check_password_hash(a["SenhaAdvogadosAssociados"], d.get("senha", "")):
+        abort(401, description="CPF ou senha inválidos")
+    return jsonify({"token": assinador.dumps(a["idAdvogadosAssociados"]),
+                    "nome": a["NomeAdvogadosAssociados"],
+                    "registro": a["RegistroAdvogadosAssociados"],
+                    "contato": a["ContatoAdvogadosAssociados"]})
+
+
+@TabelaAdvogadosAssociados.route("/advogado/solicitacoes")
+def listar_solicitacoes():
+    exigir_advogado()
+    linhas = consultar("SELECT idSolicitacao AS id, protocolo, nome, email, telefone, area, urgencia, "
+                       "mensagem, status, criadoEm FROM TabelaSolicitacao ORDER BY criadoEm DESC")
+    for s in linhas:
+        s["data"] = s.pop("criadoEm").strftime("%d/%m/%Y %H:%M")
+    return jsonify(linhas)
+
+
+@TabelaAdvogadosAssociados.route("/advogado/solicitacoes/<int:id>", methods=["PATCH"])
+def mudar_status(id):
+    exigir_advogado()
+    status = (request.get_json(silent=True) or {}).get("status")
+    if status not in ("nova", "em andamento", "concluída"):
+        abort(400, description="Status inválido")
     conn = conectar()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO tabelaadvogadosassociados (NomeAdvogadosAssociados, CPF_AdvogadosAssociados, ContatoAdvogadosAssociados, DadosJuridicosAdvogadosAssociados, RegistroAdvogadosAssociados)"
-        "VALUES (%s, %s, %s, %s, %s)",
-        (dados["NomeAdvogadosAssociados"], dados["CPF_AdvogadosAssociados"], dados["ContatoAdvogadosAssociados"], dados["DadosJuridicosAdvogadosAssociados"], dados ["RegistroAdvogadosAssociados"])
-    )
+    cur = conn.cursor()
+    cur.execute("UPDATE TabelaSolicitacao SET status = %s WHERE idSolicitacao = %s", (status, id))
     conn.commit()
-    novo_id = cursor.lastrowid
     conn.close()
-
-    # 201 Created + Location do recurso recém‑criado
-    resposta = jsonify({"idAdvogadosAssociados": novo_id, **dados})
-    resposta.status_code = 201
-    resposta.headers["Location"] = f"/tabelaadvogadosassociados/{novo_id}"
-    return resposta
-
-##ROTA UPDATE
-#############################################
-@TabelaAdvogadosAssociados.route("/tabelaadvogadosassociados/<int:idAdvogadosAssociados>", methods=["PUT", "PATCH"])
-def atualizar_usuario(idAdvogadosAssociados):
-    dados = request.get_json(silent=True)
-    if not dados:
-        abort(400, description="JSON inválido ou ausente")
-
-    # Para PUT, garanta que todos os campos estejam presentes
-    if request.method == "PUT":
-        campos_esperados = {"NomeAdvogadosAssociados", "CPF_AdvogadosAssociados", "ContatoAdvogadosAssociados", "DadosJuridicosAdvogadosAssociados", "RegistroAdvogadosAssociados"}
-        if not campos_esperados.issubset(dados.keys()):
-            abort(400, description=f"PUT requer todos os campos: {', '.join(campos_esperados)}")
-
-    # Monta dinamicamente o SQL somente com os campos enviados
-    campos_validos = {"NomeAdvogadosAssociados", "CPF_AdvogadosAssociados", "ContatoAdvogadosAssociados", "DadosJuridicosAdvogadosAssociados", "RegistroAdvogadosAssociados"}
-    set_clauses = []
-    valores = []
-    for campo in campos_validos & dados.keys():
-        set_clauses.append(f"{campo} = %s")
-        valores.append(dados[campo])
-
-    if not set_clauses:
-        abort(400, description="Nenhum campo válido para atualizar")
-
-    valores.append(idAdvogadosAssociados)  # último parâmetro é o WHERE
-
-    conn = conectar()
-    cursor = conn.cursor()
-    cursor.execute(
-        f"UPDATE tabelaadvogadosassociados SET {', '.join(set_clauses)} WHERE idAdvogadosAssociados = %s",
-        tuple(valores)
-    )
-    conn.commit()
-
-    if cursor.rowcount == 0:
-        conn.close()
-        abort(404, description="Usuário não encontrado")
-
-    conn.close()
-    # 204 = No Content, mas você pode devolver 200 com o JSON atualizado se preferir
     return ("", 204)
 
+CODIGO_ESCRITORIO = "troque-este-codigo"
 
-##ROTA DELETE
-#############################################
-@TabelaAdvogadosAssociados.route("/tabelaadvogadosassociados/<int:idAdvogadosAssociados>", methods=["DELETE"])
-def deletar_usuario(idAdvogadosAssociados):
+
+# faz as mensagens de login e sessão chegarem à página
+@TabelaAdvogadosAssociados.errorhandler(401)
+def nao_autorizado(e):
+    return jsonify(description=e.description), 401
+
+
+@TabelaAdvogadosAssociados.route("/cadastro-advogado", methods=["POST"])
+def cadastrar_advogado():
+    d = request.get_json(silent=True) or {}
+    campos = ("nome", "senha", "cpf", "contato", "registro", "area", "codigo")
+    if not all(str(d.get(c, "")).strip() for c in campos):
+        return jsonify(erro="Preencha todos os campos"), 400
+    if d["codigo"] != CODIGO_ESCRITORIO:
+        return jsonify(erro="Código do escritório inválido"), 403
+    if len(d["senha"]) < 6:
+        return jsonify(erro="A senha deve ter pelo menos 6 caracteres"), 400
+
+    cpf = d["cpf"].replace(".", "").replace("-", "")
+    if consultar("SELECT idAdvogadosAssociados FROM TabelaAdvogadosAssociados "
+                 "WHERE REPLACE(REPLACE(CPF_AdvogadosAssociados, '.', ''), '-', '') = %s", (cpf,)):
+        return jsonify(erro="CPF já cadastrado"), 409
+
     conn = conectar()
-    cursor = conn.cursor()
-
-    # tenta apagar o registro informado
-    cursor.execute("DELETE FROM tabelaadvogadosassociados WHERE idAdvogadosAssociados = %s", (idAdvogadosAssociados))
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO TabelaAdvogadosAssociados (NomeAdvogadosAssociados, SenhaAdvogadosAssociados, "
+        "CPF_AdvogadosAssociados, ContatoAdvogadosAssociados, DadosJuridicosAdvogadosAssociados, "
+        "RegistroAdvogadosAssociados) VALUES (%s, %s, %s, %s, %s, %s)",
+        (d["nome"], generate_password_hash(d["senha"]), d["cpf"], d["contato"], d["area"], d["registro"]))
     conn.commit()
-
-    # cursor.rowcount informa quantas linhas foram afetadas
-    if cursor.rowcount == 0:
-        conn.close()
-        # nenhum registro com esse ID → devolve 404
-        abort(404, description="Usuário não encontrado")
-
     conn.close()
-    # 204 = No Content (padrão para deleções bem‑sucedidas)
-    return ("", 204)
+    return jsonify(ok=True), 201
